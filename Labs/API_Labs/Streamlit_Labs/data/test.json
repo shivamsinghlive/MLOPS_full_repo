@@ -1,8 +1,17 @@
 {
-    "input_test" : {
-        "sepal_length": 2.5,
-        "sepal_width": 3.5,
-        "petal_length": 1.5,
-        "petal_width": 2.5
+    "input_test": {
+        "alcohol": 12.37,
+        "malic_acid": 1.13,
+        "ash": 2.16,
+        "alcalinity_of_ash": 19.0,
+        "magnesium": 87.0,
+        "total_phenols": 3.5,
+        "flavanoids": 3.1,
+        "nonflavanoid_phenols": 0.19,
+        "proanthocyanins": 1.87,
+        "color_intensity": 4.45,
+        "hue": 1.22,
+        "od280_od315_of_diluted_wines": 2.87,
+        "proline": 420.0
     }
 }

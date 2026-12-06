@@ -1,326 +1,216 @@
----
-- Blog: [FastAPI Lab-1](https://www.mlwithramin.com/blog/streamlit-lab1)
----
+# Streamlit Lab: Wine Cultivar Classifier (Streamlit + FastAPI)
 
-## Streamlit Introduction
+The original lab built a one-page Streamlit dashboard for the Iris model from the FastAPI lab. This submission rebuilds it as a self-contained, multi-page ML app:
 
-Data Science models often need to be shared and presented in an interactive manner for various applications. Streamlit provides a convenient platform to build user-friendly interfaces, allowing practitioners to showcase their remarkable machine learning models to a broader audience effectively.
+- a new dataset and its own training pipeline with model selection,
+- a stricter FastAPI backend with richer endpoints,
+- four Streamlit pages: single prediction, batch scoring, data exploration and a live model card,
+- automated tests and reproducible screenshots.
 
-## Lab objective
-Before we move forward, we highly recommend completing the [FastAPI_Labs](../FastAPI_Labs/src/) if you haven't already. The FastAPI Labs will teach you how to train and host your own machine learning classification model. In this new lab, we'll build upon what you learned and add a clean, user-friendly interface to interact with your model.
+The original walkthrough is kept in [ORIGINAL_LAB_README.md](ORIGINAL_LAB_README.md).
 
-## Installing required packages
+![Predict page](assets/results/01_predict_sliders.png)
 
-There are two ways to install the required packages for this lab.
+## What changed
 
-### Installing from requirements.txt file
+| Area | Original lab | This version |
+|---|---|---|
+| **Dataset** | Iris (4 features) | UCI Wine: 178 wines, 13 chemical measurements, 3 cultivars (grape varieties) |
+| **Training** | One decision tree, no evaluation, in a different lab folder | [`backend/train.py`](backend/train.py) compares 4 pipelines with 5-fold stratified CV, refits the best on the training split, evaluates on a held-out split and saves the model with a metadata "model card" |
+| **API** | `GET /` and `POST /predict` (class id only). The model is reloaded from disk on every request. | [`backend/main.py`](backend/main.py): `GET /`, `GET /model/info`, `POST /predict` (class, calibrated probabilities, out-of-range warnings) and `POST /predict/batch`. The model loads once at startup. Strict validation returns 422 for missing, negative or misspelled fields. A latency header is added to every response. |
+| **UI structure** | Single page | Four pages via `st.navigation` / `st.Page`, with a shared sidebar showing backend health and latency |
+| **Predict page** | Sliders or JSON upload, result shown as text | Presets (dataset average, typical cultivar, random dataset wine with its true label), sliders grouped in an `st.form`, the original JSON upload, probability chart, "your wine vs. cultivar averages" chart, out-of-range warning, prediction history with CSV export |
+| **Batch Prediction** | None | CSV/JSON upload with validation, scored in one API call. If labels are present: accuracy, confusion matrix and misclassified rows. Results download as CSV. |
+| **Data Explorer** | None | Scatter plot of any two features (click the legend to highlight a cultivar; your last wine is overlaid), box plots, correlation heatmap, raw data |
+| **Model Insights** | None | Model card read live from `/model/info`: CV leaderboard, test metrics, confusion matrix, permutation importance, per-class metrics, hyperparameters |
+| **Robustness** | A non-200 health check showed a warning *and* a success box. The UI checked for the model file on the backend's disk. Hard-coded backend URL. | Readable errors and toasts when the backend is down, model status read from the API, cached health check with latency and a re-check button, backend URL configurable with `BACKEND_URL` |
+| **Quality** | No tests, `requirements.txt` encoded as UTF-16 | 18 pytest tests (API + Streamlit `AppTest`), a Playwright end-to-end script that also regenerates the screenshots, pinned UTF-8 requirements |
 
-The Lab folder comes with a requirements.txt file. We will first setup a virtual environment, and install all the required packages into the environment. Finally, we will activate the environment. This is a recommended setup for any Python project since a virtual environment in Python isolates your project's dependencies from your system's installed libraries and other virtual environments. This prevents conflicts and ensures you have the exact versions of packages.
+## Architecture
 
-
-1. Create virual environment with the name `streamlitenv`.
+```mermaid
+flowchart LR
+    T["backend/train.py<br/>5-fold CV over 4 pipelines"] --> M[("model/wine_model.joblib<br/>pipeline + model card")]
+    T --> S["data/wine_batch_sample.csv<br/>(held-out test split)"]
+    M -->|loaded once at startup| A["FastAPI backend<br/>backend/main.py :8000"]
+    D["Streamlit frontend<br/>src/Dashboard.py :8501"] -->|"GET / (health)"| A
+    D -->|"POST /predict"| A
+    D -->|"POST /predict/batch"| A
+    D -->|"GET /model/info"| A
 ```
-python3 -m venv streamlitenv 
+
+```
+Streamlit_Labs/
+├── backend/
+│   ├── train.py                  # model selection, evaluation, packaging
+│   ├── main.py                   # FastAPI service
+│   └── model/wine_model.joblib   # fitted pipeline + metadata (committed, ready to serve)
+├── src/
+│   ├── Dashboard.py              # entry point: page config, navigation, backend-status sidebar
+│   ├── common.py                 # API client, dataset loader, shared chart colours/helpers
+│   └── views/                    # predict.py, batch.py, explorer.py, insights.py
+├── data/
+│   ├── test.json                 # single wine, original lab format {"input_test": {...}}
+│   ├── test_out_of_range.json    # wine with impossible values: shows the range guard
+│   └── wine_batch_sample.csv     # 45 labelled test-split wines for the Batch page
+├── tests/                        # test_api.py (FastAPI), test_app.py (Streamlit AppTest)
+├── scripts/capture_screenshots.py
+├── assets/results/               # screenshots used below
+├── .streamlit/config.toml        # theme colour, minimal toolbar, no usage stats
+├── requirements.txt / requirements-dev.txt
+└── ORIGINAL_LAB_README.md
 ```
 
-2. Activate virtual environment    
+## How to run
 
-For Mac & Linux:    
-```
-source ./streamlitenv/bin/activate
-```
-For Windows:   
-```
-.streamlitenv\Scripts\activate
-```
+Tested with Python 3.11 on macOS. The pinned pandas and NumPy versions need Python 3.11 or newer.
 
-3. Installing packages from requirements.txt
-```
+```bash
+cd Labs/API_Labs/Streamlit_Labs
+python3.11 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
+
+# 1) (optional) retrain - a trained model is already committed
+(cd backend && python train.py)
+
+# 2) terminal 1, from Streamlit_Labs/ - start the API (Swagger docs at http://localhost:8000/docs)
+cd backend && uvicorn main:app --reload
+
+# 3) terminal 2, from Streamlit_Labs/ with the venv activated - start the dashboard (http://localhost:8501)
+streamlit run src/Dashboard.py
 ```
 
-### Alternative method to installing packages for lab
-Alternative method is to install these 3 packages:
+To use an API that is not on `localhost:8000`, set it before step 3:
 
-```
-pip install streamlit fastapi uvicorn
-```   
-
-You could do this in a virtual environment as directed above section.
-
-## Hello World in Streamlit
-
-The best way to explore a new package is to start with the `hello world` equivalent. So, to run the streamlit application,
-
-```
-streamlit hello
+```bash
+BACKEND_URL=http://host:port streamlit run src/Dashboard.py
 ```
 
-This will start a server on default port `8501` with an interactive dashboard. The hello world streamlit dashboard showcases some intresting usecases, so don't forget to click around and explore further.
+### Tests
 
-![](./assets/hello_world_streamlit.png)
-
-## Building the UI Step-by-step
-When creating a dashboard, the initial phase involves determining its layout structure. For this particular demonstration, we will incorporate a side panel and a primary body section. The side panel will serve as a navigation tool, enabling us to access various pages within the application, monitor the health of the backend system, and input test features for the model.
-
-### Building the sidebar
-```Python
-import json
-import requests
-import streamlit as st
-from pathlib import Path
-from streamlit.logger import get_logger
-FASTAPI_BACKEND_ENDPOINT = "http://localhost:8000"
-FASTAPI_IRIS_MODEL_LOCATION = Path(__file__).resolve().parents[2] / 'FastAPI_Labs' / 'src' / 'iris_model.pkl'
-LOGGER = get_logger(__name__)
-def run():
-    st.set_page_config(
-        page_title="Iris Flower Prediction Demo",
-        page_icon="🪻",
-    )
-    with st.sidebar:
-        try:
-            backend_request = requests.get(FASTAPI_BACKEND_ENDPOINT)
-            if backend_request.status_code == 200:
-                st.success("Backend online ✅")
-            else:
-                st.warning("Problem connecting 😭")
-        except requests.ConnectionError as ce:
-            LOGGER.error(ce)
-            LOGGER.error("Backend offline 😱")
-            st.error("Backend offline 😱")
-        st.info("Configure parameters")
-        # sepal_length = st.slider("Sepal Length",4.3, 7.9, 4.3, 0.1, help="Sepal length in centimeter (cm)", format="%f")
-        # sepal_width = st.slider("Sepal Width",2.0, 4.4, 2.0, 0.1, help="Sepal width in centimeter (cm)", format="%f")
-        # petal_length = st.slider("Petal Length",1.0, 6.9, 1.0, 0.1, help="Petal length in centimeter (cm)", format="%f")
-        # petal_width = st.slider("Petal Width",0.1, 2.5, 0.1, 0.1, help="Petal width in centimeter (cm)", format="%f")
-        test_input_file = st.file_uploader('Upload test prediction file',type=['json'])
-        if test_input_file:
-            st.write('Preview file')
-            test_input_data = json.load(test_input_file)
-            st.json(test_input_data)
-            st.session_state["IS_JSON_FILE_AVAILABLE"] = True
-        else:
-            st.session_state["IS_JSON_FILE_AVAILABLE"] = False
-        predict_button = st.button('Predict')
-if __name__ == "__main__":
-    run()
+```bash
+pip install -r requirements-dev.txt
+pytest -q                     # 18 passed
 ```
 
-Let's break down the code and comprehend the design steps.
+- [`tests/test_api.py`](tests/test_api.py) checks the following against the real model:
+  - health, prediction, probabilities that sum to 1, and the out-of-range warning;
+  - 422 responses for missing, negative, misspelled and non-numeric inputs;
+  - batch-vs-single consistency, and at least 95% accuracy on the labelled sample;
+  - completeness of the model card.
+- [`tests/test_app.py`](tests/test_app.py) runs the Streamlit app headless with `AppTest`, with the backend deliberately unreachable. It checks that:
+  - every page renders without an exception;
+  - preset buttons fill the sliders;
+  - pressing Predict shows an error instead of crashing.
 
-```Python
-import json
-import requests
-import streamlit as st
-from pathlib import Path
-from streamlit.logger import get_logger
-```
-We begin by importing the necessary modules:
+### Reproducing the screenshots
 
-1. json library will help us to send and receive information from the FastAPI    
-2. requests library facilitates communication between the streamlit server and model server    
-3. streamlit library is for the front-end dashboard. It has its own logger for debugging purposes     
-4. pathlib will help navigate our local file system     
+With both servers running:
 
-Inside the run function, we start by customizing the title and icon for the browser tab:
-
-```
-st.set_page_config(
-        page_title="Iris Flower Prediction Demo",
-        page_icon="🪻",
-    )
-```
-[`st.set_page_config docs`](https://docs.streamlit.io/library/api-reference/utilities/st.set_page_config)    
-
-This following statement is the beginning of a context manager block that creates a sidebar in the Streamlit app. The `st.sidebar` object provides access to various methods and functions for creating user interface elements within the sidebar area of the Streamlit app.    
-
-To verify the operational status of the FastAPI server, send an HTTP GET request to the server. If the server is running and functioning correctly, it will respond with an HTTP status code of 200 (OK). For detailed explanations of HTTP methods (such as GET, POST, PUT, DELETE) and their corresponding status codes, refer [this](https://developers.evrythng.com/docs/http-verbs-and-error-codes).
-
-```Python
-with st.sidebar:
-    backend_request = requests.get(FASTAPI_BACKEND_ENDPOINT)
-        if backend_request.status_code == 200:
-            st.success("Backend online ✅")
-        else:
-            st.warning("Problem connecting 😭")
-    except requests.ConnectionError as ce:
-        LOGGER.error(ce)
-        LOGGER.error("Backend offline 😱")
-        st.error("Backend offline 😱")
+```bash
+python scripts/capture_screenshots.py
 ```
 
-The following components are used to show different colored boxes:
+This drives the app in headless Chrome through the flow shown below. It fails if any page shows a Python exception, so it also works as an end-to-end test.
 
-1. [`st.success`](https://docs.streamlit.io/library/api-reference/status/st.success): shows a green box with message 
+## Results
 
-![](./assets/st_sucess.png)
+### Model selection (`python backend/train.py`)
 
-2. [`st.info`](https://docs.streamlit.io/library/api-reference/status/st.info): shows a blue box with message
+The data was split 133 train / 45 test, stratified, with `random_state=42`.
 
-![](./assets/st_info.png)
+| Candidate pipeline | 5-fold CV accuracy (train split) |
+|---|---|
+| **SVM, RBF kernel (StandardScaler + Platt-calibrated SVC)**: selected | **99.26% ± 1.48%** |
+| Random Forest (300 trees) | 98.52% ± 2.96% |
+| Logistic Regression (StandardScaler) | 97.75% ± 1.84% |
+| k-Nearest Neighbors, k=7 (StandardScaler) | 96.27% ± 2.34% |
 
-3. [`st.warning`](https://docs.streamlit.io/library/api-reference/status/st.warning): shows a yellow box with message
+Held-out test split: **accuracy 97.8% (44/45)**, macro-F1 0.976, log-loss 0.080. The only error is one Cultivar 3 wine predicted as Cultivar 2. The most important features are flavanoids, proline and OD280/OD315.
 
-![](./assets/st_warning.png)
+### Screenshots
 
-4. [`st.error`](https://docs.streamlit.io/library/api-reference/status/st.error): shows a red box with message
+**1. Predict: presets and sliders.** The page above shows the typical Cultivar 3 wine predicted with 98.9% confidence.
+- The dot plot places the wine's 13 measurements (◆) next to each cultivar's average, in standard deviations from the dataset mean. Features are sorted from most to least class-separating.
+- The history table keeps every prediction of the session and exports it as CSV.
 
-![](./assets/st_error.png)
+**2. Predict: original JSON upload, with an out-of-range input.** [`data/test_out_of_range.json`](data/test_out_of_range.json) has malic acid, color intensity and proline values far outside anything seen in training.
 
-To allow users to select the sepal length, sepal width, petal length, and petal width, we will create sliders for each of these features. The sliders will have a range from the minimum to the maximum value observed for the respective feature in the dataset. You can adjust the minimum and maximum bounds of the sliders as needed.
+The model still answers "Cultivar 2" with **91.8% confidence**. Calibrated probabilities do not protect against inputs unlike the training data. That is why the API returns explicit range warnings, which the UI shows as a caution banner. The ◆ markers are clamped at +4σ.
 
-```Python
-sepal_length = st.slider("Sepal Length",4.3, 7.9, 4.3, 0.1, help="Sepal length in centimeter (cm)", format="%f")
-```
-[st.slider docs](https://docs.streamlit.io/library/api-reference/widgets/st.slider)
+![Out-of-range prediction](assets/results/04_predict_json_out_of_range.png)
 
-Here the parameters are explained below:
-1. `label`: The name of the slider     
-2. `min_value`: The minumum value for the slider range    
-3. `max_value`: The maximum value for the slider range     
-4. `value`: The starting value for the slider     
-5. `step`: The step increment for the slider     
-6. `help`: ? icon indicating more information on hovering    
-7. format: Additional format specifier. Here we want a single digit after float    
+**3. Batch Prediction** on [`data/wine_batch_sample.csv`](data/wine_batch_sample.csv), the 45 labelled test wines, scored in one `POST /predict/batch` call:
+- 97.8% accuracy, matching the training report.
+- Confusion matrix and the misclassified row.
+- 7 rows flagged as out of range. All 7 are still predicted correctly, while the one real mistake is in range at 85.8% confidence. The warning is a signal to review the row, not an error detector.
 
-`🔥Note:` The value of the slider is directly stored into the variable. So, `sepal_length` in `sepal_length = st.slider()` will store the current value for the slider.
+![Batch prediction](assets/results/05_batch_prediction.png)
 
-When working with machine learning models in practical applications, practitioners often need to handle various file formats such as CSV, JSON, Excel, and others. Instead of using sliders or other input methods, we will leverage the `st.file_uploader` widget to allow users to upload a JSON file. This JSON file can then be previewed using st.json before sending the data for prediction by the model. 
+**4. Data Explorer.** On the scatter plot, flavanoids vs. proline almost separates the three cultivars on its own. The ◆ is the last wine sent to the model. The correlation heatmap uses a diverging blue–grey–red scale, next to a table of the strongest pairs.
 
-```Python
-test_input_file = st.file_uploader('Upload test prediction file',type=['json'])
-```
+![Explorer scatter](assets/results/02_data_explorer_scatter.png)
+![Explorer correlations](assets/results/03_data_explorer_correlations.png)
 
-The above function accepts two arguments: a message to display to the user, and a list of permitted file types. In our case, we will specify JSON as the only accepted file type.
+**5. Model Insights**, a live model card from `GET /model/info`. It shows:
+- the CV leaderboard (mean ± std, selected model highlighted);
+- the test confusion matrix;
+- permutation importance (increase in test log-loss over 30 shuffles, ± std);
+- per-class metrics and hyperparameters.
 
-Check the documentation for additional arguments [`st.file_uploader`](https://docs.streamlit.io/library/api-reference/widgets/st.file_uploader). 
+Retraining updates this page with no UI change.
 
-![](./assets/st_file_uploader.png)
+![Model insights](assets/results/06_model_insights.png)
 
-It is important to note that since the permitted file type is set to json, if the user attempts to upload a file of any other format, such as CSV, Streamlit will display a warning message. In this scenario, the application will not proceed with sending a prediction request.
+**6. FastAPI docs.** The auto-generated Swagger UI lists the four endpoints and the validated schemas.
 
-![](./assets/st_file_uploader_not_permitted.png)
+![FastAPI docs](assets/results/07_fastapi_docs.png)
 
-The [`st.json`](https://docs.streamlit.io/library/api-reference/data/st.json) widget provides a convenient way to preview the contents of the uploaded JSON file. This preview functionality allows the user to validate and ensure the information is correct before proceeding with the prediction process.
+**7. Backend offline.** The sidebar shows the status and the command to start the API. Predicting shows a toast and an inline error instead of a stack trace.
 
-An example `test.json` file
-```JSON
-{
-    "input_test" : {
-        "sepal_length": 2.5,
-        "sepal_width": 3.5,
-        "petal_length": 1.5,
-        "petal_width": 2.5
-    }
-}
-```
+![Backend offline](assets/results/08_backend_offline.png)
 
-The next key information is [`st.session_state`](https://docs.streamlit.io/library/api-reference/session-state). In Streamlit applications, `st.session_state` is a way to store and persist data across multiple user interactions with the app. It acts like a client-side cache, storing variables and data in the user's browser session. 
+## API reference
 
-```Python
-st.session_state["IS_JSON_FILE_AVAILABLE"] = True
-```
+| Method | Path | Purpose |
+|---|---|---|
+| `GET` | `/` | Health check: `status`, `model_loaded`, `model_name`, `model_version` |
+| `GET` | `/model/info` | Model card: leaderboard, test metrics, confusion matrix, per-class metrics, permutation importance, training feature ranges, hyperparameters |
+| `POST` | `/predict` | One wine, 13 numeric fields, all ≥ 0, unknown fields rejected |
+| `POST` | `/predict/batch` | `{"instances": [...]}` with 1–5000 wines |
 
-
-Finally, to finish the sidebar panel, let's add the most important element, i.e., the predict button.
-
-```Python
-predict_button = st.button('Predict')
-```
-![](./assets/predict_button.png)
-
-[`st.button docs`](https://docs.streamlit.io/library/api-reference/widgets/st.button)
-
----
-
-### Building the body
-
-The body will show the heading for the dashboard, and the prediction output.
-
-For the heading, the [`st.write`](https://docs.streamlit.io/library/api-reference/write-magic/st.write) function Swiss Army knife of Streamlit and can render various forms of text output.
-
-```
-st.write("# Iris Flower Prediction! 🪻")
+```bash
+curl -X POST localhost:8000/predict -H 'Content-Type: application/json' -d '{
+  "alcohol": 14.06, "malic_acid": 2.15, "ash": 2.61, "alcalinity_of_ash": 17.6,
+  "magnesium": 121, "total_phenols": 2.6, "flavanoids": 2.51, "nonflavanoid_phenols": 0.31,
+  "proanthocyanins": 1.25, "color_intensity": 5.05, "hue": 1.06,
+  "od280_od315_of_diluted_wines": 3.58, "proline": 1295}'
 ```
 
-For the prediction output, we create a placeholder.
-
-```
-result_container = st.empty()
-```
-
-The [`st.empty`](https://docs.streamlit.io/library/api-reference/layout/st.empty) adds a container into your app that can be used to hold a single element. This allows you to, for example, remove elements at any point, or replace several elements at once (using a child multi-element container).
-
-In Streamlit, the [`st.spinner`](https://docs.streamlit.io/library/api-reference/status/st.spinner) and [`st.toast`](https://docs.streamlit.io/library/api-reference/status/st.toast) are two utility functions that will help us create better user experiences and provide feedback to users while their requests are being processed or completed.
-
-1. `st.spinner`: Function is used to display a spinning animation or progress indicator to the user.
-
-![](./assets/st_spinner.png)
-
-2. `st.toast`: Function is used to display a temporary message or notification to the user
-
-![](./assets/st_toast.png)
-
-Finally, piecing together all this information gives
-
-```Python
-st.write("# Iris Flower Prediction! 🪻")
-if predict_button:
-    if FASTAPI_IRIS_MODEL_LOCATION.is_file():
-        client_input = json.dumps({
-            "petal_length": petal_length,
-            "sepal_length": sepal_length,
-            "petal_width": petal_width,
-            "sepal_width": sepal_width
-        })
-        try:
-            result_container = st.empty()
-            with st.spinner('Predicting...'):
-                predict_iris_response = requests.post(f'{FASTAPI_BACKEND_ENDPOINT}/predict', client_input)
-            if predict_iris_response.status_code == 200:
-                iris_content = json.loads(predict_iris_response.content)
-                start_sentence = "The flower predicted is: "
-                if iris_content["response"] == 0:
-                    result_container.success(f"{start_sentence} setosa")
-                elif iris_content["response"] == 1:
-                    result_container.success(f"{start_sentence} versicolor")
-                elif iris_content["response"] == 2:
-                    result_container.success(f"{start_sentence} virginica")
-                else:
-                    result_container.error("Some problem occured while prediction")
-                    LOGGER.error("Problem during prediction")
-            else:
-                st.toast(f':red[Status from server: {predict_iris_response.status_code}. Refresh page and check backend status]', icon="🔴")
-        except Exception as e:
-            st.toast(':red[Problem with backend. Refresh page and check backend status]', icon="🔴")
-            LOGGER.error(e)
-    else:
-        LOGGER.warning('iris_model.pkl not found in FastAPI Lab. Make sure to run train.py to get the model.')
-        st.toast(':red[Model iris_model.pkl not found. Please run the train.py file in FastAPI Lab]', icon="🔥")
+```json
+{"class_id": 0, "class_name": "Cultivar 1", "confidence": 0.9875,
+ "probabilities": {"Cultivar 1": 0.9875, "Cultivar 2": 0.0112, "Cultivar 3": 0.0013},
+ "warnings": []}
 ```
 
-At this point, we have understood and built the server code. To run the streamlit server use the command:
+## Streamlit features used
 
-```
-streamlit run .\Dashboard.py
-```
+| Feature | Where |
+|---|---|
+| `st.navigation` and `st.Page` (instead of the `pages/` folder convention) | `Dashboard.py` routes the pages in `views/`; shared sidebar in one place |
+| `st.form` and `st.form_submit_button` | 13 sliders change without rerunning the app until **Predict** is pressed |
+| Widget `on_click` callbacks writing to `st.session_state` | Preset buttons set slider values. Values, last result and history survive page switches. |
+| `st.cache_data` with `ttl` | Dataset loading, backend health (5 s) and model card (60 s) |
+| `st.file_uploader`, `st.json`, `st.download_button` | JSON/CSV upload with preview; CSV export of history and predictions |
+| `st.segmented_control`, `st.tabs`, `st.columns`, `st.expander` | Layout |
+| `st.metric(border=True)`, `st.column_config.ProgressColumn` | KPI tiles; confidence bars inside tables |
+| `st.altair_chart` | Charts with tooltips, legend-click highlighting and fixed cultivar colours; the three colours were checked for colour-blind separation |
+| `st.spinner`, `st.toast`, `st.success` / `st.warning` / `st.error` / `st.info` | Feedback and status |
+| `st.context.theme` | Charts switch to dark-mode colours if the viewer picks the dark theme |
+| `streamlit.testing.v1.AppTest` | Headless UI tests |
 
-![](./assets/dashboard_1.png)
+## Limitations
 
-## Additional information
-
-The above code generates a SPA (Single Page Application) that could act as a self-contained dashboard. However, in most cases, we aim to develop multi-page applications. Streamlit offers a straightforward, predefined structure for building multi-page applications. The process is as simple as adding additional pages to the Pages directory, following a naming convention like 1_A, 2_B, 3_C, and so on, where A, B, and C represent different pages, respectively. For more detailed information, you can refer to the official Streamlit documentation on creating a multi-page app. [`Docs link`](https://docs.streamlit.io/get-started/tutorials/create-a-multipage-app)
-
-`🔥Note`: The first page gets the same name as the main file name. So, since our file is named as Dashboard, streamlit assigns Dashboard as the first tab name.
-
-![](./assets/pages_info.png)
-
-To start the fastAPI server use the command
-```
-uvicorn main:app --reload
-```
-
-### Running Lab on Google Colab
-
-This lab has additional support to run on free instance of Google Colab. This enables sharing the lab while the Google Colab instance is running. Here is the [link](https://colab.research.google.com/drive/1ESehcAeGGiFvIM6zZaceCxzz6Nb_3Rbp?usp=sharing) to the demo lab.
+- The dataset is small: 178 wines, 45 in the test split. A single wine changes test accuracy by about 2.2 points, so the CV mean ± std is the more reliable estimate.
+- The range guard checks each feature against its training-split min/max. It does not catch unusual *combinations* of in-range values, and it is not a full data-drift monitor.
+- The "Random wine" preset samples the whole dataset, which includes training rows. Its ✅/❌ check is a demo, not an accuracy measure. Use the Batch page with the test split for that.

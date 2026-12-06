@@ -1,0 +1,6 @@
+-r requirements.txt
+pytest==9.2.0
+# FastAPI's TestClient (Starlette now prefers httpx2 over httpx)
+httpx2==2.18.0
+# scripts/capture_screenshots.py - drives your installed Google Chrome, no browser download
+playwright==1.65.3
